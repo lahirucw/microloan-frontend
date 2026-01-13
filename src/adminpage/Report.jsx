@@ -119,98 +119,98 @@ export default function Reports() {
 
       // Fetch the data from the backend
       const response = await axios.get(url, { params, responseType: 'json' })
-      console.log('Full API Response:', response.data)
-      
+      console.log(`[${reportType}] Full API Response:`, response.data)
+
       // Try different response structures
       let data = response?.data?.reportData || response?.data?.data || response?.data
-      
-      // If data is an object with a single key, extract that value
-      if (data && typeof data === 'object' && !Array.isArray(data)) {
-        console.log('Data is object, checking for wrapped array...', Object.keys(data))
-        
-        // Check if object has a property that contains the array
-        const possibleKeys = ['reportData', 'data', 'results', 'rows', 'records', 'loans', 'users', 'guarantors', 'reports']
-        for (const key of possibleKeys) {
-          if (data[key] && Array.isArray(data[key])) {
-            console.log(`Found array in data.${key}`)
-            data = data[key]
-            break
-          }
-        }
-        
-        // If still an object, try to get the first property that's an array
-        if (!Array.isArray(data)) {
-          const keys = Object.keys(data)
-          for (const key of keys) {
-            if (Array.isArray(data[key])) {
-              console.log(`Found array in data.${key} (first array property)`)
-              data = data[key]
-              break
-            }
-          }
-        }
-      }
-      
-      // Validate data exists
-      if (!data) {
-        throw new Error('No data received from the server')
-      }
-      
-      console.log('Processed data type:', Array.isArray(data) ? 'array' : typeof data)
-      console.log('Data sample:', Array.isArray(data) ? data[0] : data)
 
       // Create PDF using imported jsPDF
       const doc = new jsPDF()
-      
+
       doc.setFontSize(18)
       doc.text(title, 14, 22)
       doc.setFontSize(10)
       doc.setTextColor(100)
       doc.text(`Generated on: ${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString()}`, 14, 28)
 
+      // --- FINANCIAL SUMMARY SPECIFIC LOGIC (FIXED) ---
       if (reportType === 'financial-summary') {
-        // Special handling for the Financial Summary (single object)
-        if (!data) {
+        
+        // 1. Unwrap data if it's inside an array (This fixes undefined/NaN issues)
+        let summaryData = data;
+        if (Array.isArray(data) && data.length > 0) {
+          summaryData = data[0];
+        }
+
+        console.log("Processed Financial Data:", summaryData);
+
+        if (!summaryData) {
           doc.text('No financial data available for this range.', 14, 40)
         } else {
           let y = 40
-          const addSummaryLine = (key, value) => {
-            doc.text(`${key}:`, 14, y)
-            doc.text(`LKR ${parseFloat(value).toLocaleString()}`, 100, y)
-            y += 7
+          
+          // 2. Safe Helper to prevent NaN printing
+          const safeFormat = (val) => {
+            const num = parseFloat(val);
+            if (isNaN(num)) return 'LKR 0.00';
+            return `LKR ${num.toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
           }
+
+          const addSummaryLine = (label, value) => {
+            doc.text(`${label}:`, 14, y)
+            doc.text(safeFormat(value), 100, y)
+            y += 10
+          }
+
           doc.setFontSize(12)
           doc.setTextColor(0)
 
-          addSummaryLine('Total Approved Loans', data.total_approved_loans)
-          addSummaryLine('Total Loans Settled', data.total_settled_loans)
-          addSummaryLine('Total Amount Disbursed', data.total_amount_disbursed)
-          addSummaryLine('Total Amount Repaid', data.total_amount_repaid)
-          addSummaryLine('Outstanding Loan Balance', data.outstanding_loan_balance)
+          // 3. Map values safely with fallbacks
+          addSummaryLine('Total Approved Loans', summaryData.total_approved_loans || 0)
+          addSummaryLine('Total Loans Settled', summaryData.total_settled_loans || 0)
+          addSummaryLine('Total Amount Disbursed', summaryData.total_amount_disbursed || 0)
+          addSummaryLine('Total Amount Repaid', summaryData.total_amount_repaid || 0)
+          addSummaryLine('Outstanding Loan Balance', summaryData.outstanding_loan_balance || 0)
         }
+
       } else {
-        // Standard table handling for all other reports (array data)
+        // --- STANDARD TABLE REPORT LOGIC ---
         
-        // Final check: if still an object and not financial-summary, it might be a single-item report
+        // Logic to extract array from wrapper objects
+        if (data && typeof data === 'object' && !Array.isArray(data)) {
+          const possibleKeys = ['reportData', 'data', 'results', 'rows', 'records', 'loans', 'users', 'guarantors', 'reports']
+          for (const key of possibleKeys) {
+            if (data[key] && Array.isArray(data[key])) {
+              data = data[key]
+              break
+            }
+          }
+          // If still object, try first array key
+          if (!Array.isArray(data)) {
+            const keys = Object.keys(data)
+            for (const key of keys) {
+              if (Array.isArray(data[key])) {
+                data = data[key]
+                break
+              }
+            }
+          }
+        }
+        
+        // Ensure data is array for tables
         if (!Array.isArray(data) && typeof data === 'object') {
-          console.warn('Data is still an object, wrapping in array:', data)
-          data = [data]
+             data = [data]
         }
         
-        if (!Array.isArray(data)) {
-          console.error('Final data type:', typeof data, data)
-          throw new Error(`Expected array data but received: ${typeof data}. Check console for details.`)
-        }
-        
-        if (data.length === 0) {
+        if (!data || !Array.isArray(data) || data.length === 0) {
           doc.setFontSize(12)
           doc.text('No data available for this report.', 14, 40)
         } else {
           const bodyData = data.map(row => columns.map(col => {
             let value = row[col.dataKey]
             // Format amounts
-            if (col.header.includes('Amount')) {
-              return `LKR ${parseFloat(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}`
+            if (col.header.includes('Amount') || col.header.includes('Balance')) {
+               return `LKR ${parseFloat(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}`
             }
             return value ?? 'N/A'
           }))
@@ -233,24 +233,8 @@ export default function Reports() {
 
     } catch (err) {
       console.error('Report generation error:', err)
-      console.error('Error details:', {
-        message: err.message,
-        response: err.response?.data,
-        status: err.response?.status
-      })
-      
-      let errorMessage = 'An unknown error occurred'
-      
-      if (err.response) {
-        errorMessage = `Server error: ${err.response.data?.message || err.response.statusText || 'Unknown server error'}`
-      } else if (err.request) {
-        errorMessage = 'No response from server. Please check if the backend is running.'
-      } else {
-        errorMessage = err.message
-      }
-      
-      setError(`Failed to generate report: ${errorMessage}`)
-      setTimeout(() => setError(''), 8000)
+      setError('Failed to generate report. Check console.')
+      setTimeout(() => setError(''), 4000)
     } finally {
       setLoading(prev => ({ ...prev, [reportType]: false }))
     }
